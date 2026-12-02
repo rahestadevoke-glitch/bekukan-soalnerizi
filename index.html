@@ -216,6 +216,26 @@
     .bar .grp .grp input[type=datetime-local]{flex:1 1 200px;font-size:16px}
     .bar .grp .grp button{flex:1 1 140px}
   }
+
+  /* ── Pengaturan acak soal ── */
+  select{padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;color-scheme:light dark;min-width:0;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+  select:focus{border-color:var(--biru);box-shadow:0 0 0 4px color-mix(in srgb,var(--biru) 22%,transparent);outline:0}
+  select:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+  .acakbox h2{font-size:16px;margin:0 0 2px}
+  .acakbox .ket{margin:0 0 14px;color:var(--mut);font-size:13px}
+  .acakbox .row{align-items:flex-end}
+  .fld{display:flex;flex-direction:column;gap:5px;flex:1 1 190px;min-width:0}
+  .fld label{font-size:13px;font-weight:600;color:var(--mut)}
+  .fld select{width:100%}
+  .acakinfo{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
+  .cip{display:inline-flex;align-items:center;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--bg);white-space:nowrap}
+  .cip.acak{color:var(--biru);border-color:var(--biru)}
+  .cip.urut{color:var(--ok);border-color:var(--ok);background:var(--ok-bg)}
+  @media (max-width:640px){
+    .acakbox .row>*{flex:1 1 100%}
+    select{font-size:16px;min-height:46px}
+    .acakinfo{margin-top:3px}
+  }
 </style>
 </head>
 <body>
@@ -258,6 +278,30 @@
       <p class="hint">Centang kode yang dipilih. “Bekukan sementara” membekukan sampai tanggal dan jam yang dipilih, lalu kode otomatis kembali ke kolom A.</p>
     </div>
 
+    <div class="card acakbox">
+      <h2>Pengaturan acak soal</h2>
+      <p class="ket">Berlaku untuk kode yang dicentang di tabel dan dikirim ke semua server soal. Diterapkan saat siswa masuk ujian; siswa yang sedang mengerjakan tidak berubah urutannya.</p>
+      <div class="row">
+        <div class="fld">
+          <label for="selSoal">Urutan soal</label>
+          <select id="selSoal">
+            <option value="">— tidak diubah —</option>
+            <option value="YA">Acak</option>
+            <option value="TIDAK">Berurutan (sesuai sheet)</option>
+          </select>
+        </div>
+        <div class="fld">
+          <label for="selPilihan">Urutan pilihan jawaban</label>
+          <select id="selPilihan">
+            <option value="">— tidak diubah —</option>
+            <option value="YA">Acak</option>
+            <option value="TIDAK">Berurutan (A, B, C, …)</option>
+          </select>
+        </div>
+        <button id="btnAcak">Terapkan ke kode terpilih</button>
+      </div>
+    </div>
+
     <div id="pesan" role="status"></div>
 
     <div class="card scroll" id="tabel">
@@ -276,11 +320,25 @@
 // ── KONFIGURASI (hardcode) ──
 const GAS = 'https://script.google.com/macros/s/AKfycbzKTJSd9C4E4VpYD4Z38MHcIgpL_9c7h2sBdFzUAdu1OoYYfaZfUog0w1UwMCxz16E4/exec';
 
+// Pengaturan ACAK dikirim ke SEMUA server soal ini (sama dengan GAS_URL_SOAL_LIST di penampil soal),
+// sebab penampil membaca soal dari server #1 dulu dan pindah ke berikutnya bila gagal.
+const GAS_SEMUA = [
+  'https://script.google.com/macros/s/AKfycbxs_657Gchqar2tNt98-ZuzXrn4CDQC5RFNcht6DhchW986T0gJ39VsHV6fKz6slVXigw/exec',
+  'https://script.google.com/macros/s/AKfycbxcEyD5OJOVaVUiKS-eJWS5poMWq5A7vUfci9QQPoE0cwjUUzlcMWHO1Y4yTJMsuxlJmA/exec',
+  'https://script.google.com/macros/s/AKfycbwxw0nOeUIp_oCw4dRC0VfmFs0eASV5RgYtTp6CAEka9gr7NrRj2DwRR-nckByeXgrN/exec',
+  GAS
+];
+
 let PASS = '', DATA = [], OFFSET = 0, sibuk = false, PREV = null;
 const $ = id => document.getElementById(id);
 
 async function api(params){
   const r = await fetch(GAS + '?' + new URLSearchParams(Object.assign({ pass: PASS }, params)));
+  return r.json();
+}
+
+async function apiTo(url, params){
+  const r = await fetch(url + '?' + new URLSearchParams(Object.assign({ pass: PASS }, params)));
   return r.json();
 }
 
@@ -309,18 +367,25 @@ function fmtSisa(ms){
 
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
+function sig(d){ return d.status + '|' + d.acakSoal + '|' + d.acakPilihan; }
+function cipAcak(d){
+  if (d.acakSoal === undefined) return '';   // server lama belum mengirim pengaturan acak
+  const c = (label, acak) => '<span class="cip ' + (acak ? 'acak' : 'urut') + '">' + label + ': ' + (acak ? 'acak' : 'berurutan') + '</span>';
+  return '<div class="acakinfo">' + c('Soal', d.acakSoal) + c('Pilihan', d.acakPilihan) + '</div>';
+}
+
 function gambar(){
   const tb = $('isi');
   if (!DATA.length){ tb.innerHTML = '<tr><td colspan="6">Belum ada kode soal di sheet.</td></tr>'; return; }
   const lama = PREV; PREV = {};
-  DATA.forEach(d => PREV[d.kode] = d.status);
+  DATA.forEach(d => PREV[d.kode] = sig(d));
   tb.innerHTML = DATA.map((d, i) => {
     const beku = d.status === 'BEKU';
-    const anim = !lama ? ' baru' : (lama[d.kode] !== undefined && lama[d.kode] !== d.status ? ' berubah' : '');
+    const anim = !lama ? ' baru' : (lama[d.kode] !== undefined && lama[d.kode] !== sig(d) ? ' berubah' : '');
     return '<tr style="--i:' + Math.min(i, 12) + '" class="' + (beku ? 'beku' : '') + anim + '">' +
       '<td><input type="checkbox" class="pilih" value="' + esc(d.kode) + '" aria-label="Pilih ' + esc(d.kode) + '"></td>' +
       '<td class="kode">' + esc(d.kode) + '</td>' +
-      '<td>' + esc(d.nama) + '</td>' +
+      '<td>' + esc(d.nama) + cipAcak(d) + '</td>' +
       '<td>' + d.jumlah + '</td>' +
       '<td><span class="lencana ' + (beku ? 'beku' : 'aktif') + '">' + (beku ? 'Beku' : 'Aktif') + '</span></td>' +
       '<td class="sisa" data-sampai="' + (d.sampai || 0) + '">' + (beku ? (d.sampai ? '' : 'sampai dilepas') : '') + '</td></tr>';
@@ -434,6 +499,43 @@ $('btnBekuWaktu').onclick = () => {
   if (m === null){ pesan('Pilih tanggal dan jam berakhirnya beku.', 'err'); goyangEl(kotak); return; }
   if (m < 1){ pesan('Waktu berakhir harus lebih lambat dari sekarang.', 'err'); goyangEl(kotak); return; }
   aksi('adminBeku', () => ({ menit: Math.max(1, menitDariTanggal() || 1) }), 'Dibekukan sementara', $('btnBekuWaktu'));
+};
+async function aksiAcak(extra, btn){
+  const pilih = terpilih();
+  if (!pilih.length){ pesan('Centang minimal satu kode.', 'err'); goyangEl($('tabel')); return; }
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  if (btn) btn.classList.add('memuat');
+  sibuk = true;
+  const urls = GAS_SEMUA.filter((u, i) => u && GAS_SEMUA.indexOf(u) === i);
+  const berhasil = urls.map(() => 0), galat = urls.map(() => null);
+  for (const kode of pilih){
+    const hasil = await Promise.all(urls.map(u =>
+      apiTo(u, Object.assign({ action: 'adminAcak', kode }, extra))
+        .catch(e => ({ success: false, message: e.message }))));
+    hasil.forEach((r, i) => {
+      if (r && r.success) berhasil[i]++;
+      else if (!galat[i]) galat[i] = (r && r.message) || 'tidak ada balasan';
+    });
+  }
+  document.querySelectorAll('button').forEach(b => b.disabled = false);
+  if (btn) btn.classList.remove('memuat');
+  sibuk = false;
+  await muat(true);
+  const gagalList = [];
+  urls.forEach((u, i) => {
+    if (galat[i]){
+      const lama = /tidak dikenal/i.test(galat[i]) ? ' (Apps Script server ini belum memakai kode terbaru — deploy ulang)' : '';
+      gagalList.push('server ' + (i + 1) + ': ' + galat[i] + lama);
+    }
+  });
+  if (!gagalList.length) pesan('Pengaturan acak disimpan di ' + urls.length + ' server (' + pilih.length + ' kode).', 'ok');
+  else pesan('Berhasil di ' + berhasil.filter(n => n > 0).length + ' dari ' + urls.length + ' server. Gagal → ' + gagalList.join('; '), 'err');
+}
+$('btnAcak').onclick = () => {
+  const s = $('selSoal').value, p = $('selPilihan').value;
+  if (!s && !p){ pesan('Pilih pengaturan acak untuk soal atau pilihan jawaban dulu.', 'err'); goyangEl($('selSoal').parentElement); return; }
+  const o = {}; if (s) o.acakSoal = s; if (p) o.acakPilihan = p;
+  aksiAcak(o, $('btnAcak'));
 };
 $('btnLepas').onclick     = () => aksi('adminLepas', {},                          'Dilepas', $('btnLepas'));
 $('btnRefresh').onclick   = async () => { const b = $('btnRefresh'); b.classList.add('memuat'); await muat(); b.classList.remove('memuat'); };
